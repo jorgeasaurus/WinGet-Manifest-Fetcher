@@ -422,12 +422,22 @@ Describe 'Get-LatestWingetVersion - Edge Cases' {
                 $Path -eq 'manifests/m/Microsoft/VisualStudioCode'
             }
         }
-        It 'Should require authentication for broad package-name search' {
+        It 'Should explain how to find an identifier when a name search is empty' {
+            # GitHub does not index winget-pkgs, so real searches return no items.
+            Mock -CommandName Invoke-WingetGitHubRequest -MockWith {
+                [PSCustomObject]@{ total_count = 0; incomplete_results = $false; items = @() }
+            } -ModuleName WinGetManifestFetcher
+
+            { Get-LatestWingetVersion -App 'Visual Studio Code' -ErrorAction Stop } |
+                Should -Throw 'Package not found: Visual Studio Code.*winget search*Get-WingetPackagesByPublisher*' -ErrorId 'PackageNotFound*'
+        }
+
+        It 'Should not search by name without authentication' {
             Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
             Mock -CommandName Invoke-WingetGitHubRequest -ModuleName WinGetManifestFetcher
 
             { Get-LatestWingetVersion -App 'Power Toys' -ErrorAction Stop } |
-                Should -Throw '*requires GITHUB_TOKEN*'
+                Should -Throw '*exact package identifier*'
             Should -Invoke -CommandName Invoke-WingetGitHubRequest -ModuleName WinGetManifestFetcher -Times 0 -Exactly
             Should -Invoke -CommandName Set-CacheItem -ModuleName WinGetManifestFetcher -Times 0 -Exactly
         }

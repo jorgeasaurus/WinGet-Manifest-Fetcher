@@ -44,7 +44,7 @@ Import-Module ./output/WinGetManifestFetcher/WinGetManifestFetcher.psd1
 ## GitHub authentication
 
 Exact package identifiers and repository paths work without authentication.
-Broad package-name search requires a token:
+A token raises GitHub's rate limit. Partial publisher search requires one:
 
 ```powershell
 $env:GITHUB_TOKEN = 'your-token'
@@ -74,8 +74,7 @@ Use `Get-Help <command> -Full` for complete parameter documentation.
 $package = Get-LatestWingetVersion -App 'Microsoft.PowerToys'
 $package.Installers | Where-Object Architecture -eq 'x64'
 
-# Search by display name (requires GITHUB_TOKEN) or use a known repository path.
-Get-LatestWingetVersion -App 'Visual Studio Code'
+# Use a known repository path.
 Get-LatestWingetVersion -App '7zip.7zip' `
     -VersionSource 'manifests/7/7zip/7zip'
 
@@ -176,7 +175,9 @@ They do not claim full ASD-STE100 conformance.
 - If PowerShell cannot load the source module, include the relative-path marker
   and manifest extension: `./src/WinGetManifestFetcher.psd1`.
 - If the module cannot find a package, verify its identifier in `winget-pkgs`.
-  Set `GITHUB_TOKEN` before you search with a broad name.
+  Display names such as `Visual Studio Code` do not work, because GitHub does
+  not index `winget-pkgs` for search. Use `winget search` or
+  `Get-WingetPackagesByPublisher` to find the identifier.
 - If GitHub limits your requests, use an exact identifier, set `GITHUB_TOKEN`,
   or supply `-VersionSource`.
 - If YAML parsing fails, update `powershell-yaml`. The command fails if it cannot

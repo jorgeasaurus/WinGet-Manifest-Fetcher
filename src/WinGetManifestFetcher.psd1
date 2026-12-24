@@ -46,7 +46,7 @@
 - Return the newest prerelease when a package has no stable version
 - Read metadata when the default locale is not en-US
 - Inherit ProductCode and merge InstallerSwitches from the manifest root
-- Prefer exact name matches in broad searches
+- Explain how to find an identifier when a display name is not found
 - Fall back to a direct download when BITS fails, and correct saved file names
 - Import without a home directory
 '@

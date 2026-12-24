@@ -9,9 +9,10 @@ function Get-LatestWingetVersion {
         metadata from the package manifest, locale information, and installer details.
     
     .PARAMETER App
-        The application name or ID to search for in the WinGet repository. Can be:
+        The package to look up in the WinGet repository. GitHub does not index this
+        repository for search, so display names such as "Visual Studio Code" do not
+        work. Can be:
         - Full package identifier (e.g., "Microsoft.VisualStudioCode")
-        - Package name (e.g., "Visual Studio Code")
         - Publisher/Package format (e.g., "Microsoft/VisualStudioCode")
     
     .PARAMETER VersionSource
@@ -20,7 +21,7 @@ function Get-LatestWingetVersion {
         When provided, skips the search and goes directly to the specified path.
     
     .EXAMPLE
-        Get-LatestWingetVersion -App "Greenshot"
+        Get-LatestWingetVersion -App "Greenshot.Greenshot"
         Returns all information for the latest version of Greenshot.
     
     .EXAMPLE
@@ -362,7 +363,7 @@ function Get-LatestWingetVersion {
         $PSCmdlet.ThrowTerminatingError($firstError)
     }
 
-    $exception = [System.Management.Automation.ItemNotFoundException]::new("Package not found: $App", $notFoundCause)
+    $exception = [System.Management.Automation.ItemNotFoundException]::new("Package not found: $App. Use an exact package identifier such as 'Publisher.Package'. To find the identifier, use 'winget search' or Get-WingetPackagesByPublisher.", $notFoundCause)
     $errorRecord = [System.Management.Automation.ErrorRecord]::new(
         $exception,
         'PackageNotFound',
