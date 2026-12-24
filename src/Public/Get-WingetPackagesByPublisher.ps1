@@ -75,6 +75,7 @@ function Get-WingetPackagesByPublisher {
 
     Write-Verbose "Found $($publishersToCheck.Count) publisher(s) to check"
 
+    $lookupState = @{ Failures = 0 }
     $addPackage = {
         param($PublisherInfo, [string]$PackageName, [string]$ManifestPath)
 
@@ -90,11 +91,14 @@ function Get-WingetPackagesByPublisher {
 
             try {
                 Write-Verbose "Getting version info for $($packageProps.PackageIdentifier)"
-                $versionInfo = Get-LatestWingetVersion -App $packageProps.PackageIdentifier -VersionSource $ManifestPath -ErrorAction SilentlyContinue
+                $versionInfo = Get-LatestWingetVersion -App $packageProps.PackageIdentifier -VersionSource $ManifestPath -ErrorAction Stop
                 if ($versionInfo) {
                     $packageProps['LatestVersion'] = $versionInfo.PackageVersion
                 }
             } catch {
+                if ($_.FullyQualifiedErrorId -notlike 'PackageNotFound*') {
+                    $lookupState.Failures++
+                }
                 Write-Verbose "Could not get version for $($packageProps.PackageIdentifier): $_"
             }
         }
@@ -118,7 +122,10 @@ function Get-WingetPackagesByPublisher {
         }
     }
 
-    if ($packages.Count -gt 0) {
+    if ($lookupState.Failures -gt 0) {
+        # Do not cache temporary failures as missing versions.
+        Write-Warning "Could not get the latest version for $($lookupState.Failures) package(s). Use -Verbose for details."
+    } elseif ($packages.Count -gt 0) {
         Set-CacheItem -Key $cacheKey -Data $packages
     }
     if ($packages.Count -eq 0) {

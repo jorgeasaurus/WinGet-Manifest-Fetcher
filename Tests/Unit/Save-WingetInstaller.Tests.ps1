@@ -248,6 +248,59 @@ Describe 'Save-WingetInstaller' {
         Test-Path $destination | Should -BeFalse
         Should -Invoke Invoke-WebRequest -ModuleName WinGetManifestFetcher -Times 0
     }
+
+    It 'uses manifest order and the documented architecture preference' {
+        Mock Get-LatestWingetVersion {
+            [PSCustomObject]@{
+                PackageIdentifier = 'Test.App'; PackageName = 'App'; PackageVersion = '1.0'
+                Installers = @(
+                    foreach ($name in 'arm64', 'neutral-first', 'neutral-second') {
+                        [PSCustomObject]@{
+                            Architecture = $name.Split('-')[0]; InstallerType = 'exe'
+                            InstallerUrl = "https://example.test/$name.exe"; InstallerSha256 = $null
+                        }
+                    }
+                )
+            }
+        } -ModuleName WinGetManifestFetcher
+
+        $result = Save-WingetInstaller Test.App -Path (Join-Path $TestDrive 'order') -SkipHashValidation -PassThru -WarningAction SilentlyContinue
+
+        $result.Name | Should -Be 'neutral-first.exe'
+    }
+
+    It 'names <Url> (<Type>) as <Expected>' -ForEach @(
+        @{ Url = 'https://example.test/get.php?id=1'; Type = 'wix'; Expected = 'Test.App_1.0_x64.msi' }
+        @{ Url = 'https://example.test/App-1.2.3'; Type = 'inno'; Expected = 'Test.App_1.0_x64.exe' }
+        @{ Url = 'https://example.test/download'; Type = 'appx'; Expected = 'Test.App_1.0_x64.appx' }
+        @{ Url = 'https://example.test/App%3Astream.exe'; Type = 'exe'; Expected = 'App_stream.exe' }
+        @{ Url = 'https://example.test/App.msixbundle'; Type = 'msix'; Expected = 'App.msixbundle' }
+    ) {
+        $package = [PSCustomObject]@{
+            PackageIdentifier = 'Test.App'; PackageName = 'App'; PackageVersion = '1.0'
+            Installers = @([PSCustomObject]@{ Architecture = 'x64'; InstallerType = $Type; InstallerUrl = $Url; InstallerSha256 = $null })
+        }
+        Mock Get-LatestWingetVersion { $package }.GetNewClosure() -ModuleName WinGetManifestFetcher
+
+        $result = Save-WingetInstaller Test.App -Path (Join-Path $TestDrive 'names') -Force -SkipHashValidation -PassThru -WarningAction SilentlyContinue
+
+        $result.Name | Should -Be $Expected
+    }
+
+    It 'falls back to a direct download when BITS fails' {
+        Mock Get-Command { $true } -ModuleName WinGetManifestFetcher -ParameterFilter { $Name -eq 'Start-BitsTransfer' }
+        InModuleScope WinGetManifestFetcher {
+            function script:Start-BitsTransfer { [CmdletBinding()] param($Source, $Destination, $Description) throw 'BITS unavailable' }
+        }
+        try {
+            $result = Save-WingetInstaller 7zip.7zip -Path (Join-Path $TestDrive 'bits') -PassThru
+        } finally {
+            InModuleScope WinGetManifestFetcher { Remove-Item Function:\Start-BitsTransfer }
+        }
+
+        $result.HashVerified | Should -BeTrue
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ModuleName WinGetManifestFetcher
+    }
 }
 
 AfterAll {

@@ -15,7 +15,7 @@ function Save-WingetInstaller {
     
     .PARAMETER Architecture
         The architecture to download (e.g., 'x64', 'x86', 'arm64'). If not specified, 
-        prefers x64, then x86, then arm64.
+        prefers x64, then x86, then neutral, then arm64.
     
     .PARAMETER InstallerType
         The installer type to download (e.g., 'exe', 'msi', 'msix'). If not specified,
@@ -89,9 +89,18 @@ function Save-WingetInstaller {
         }
     }
 
-    $installer = $availableInstallers | Sort-Object @{ Expression = {
-        switch ($_.Architecture) { 'x64' { 0 }; 'x86' { 1 }; default { 2 } }
-    } } | Select-Object -First 1
+    # Sort-Object is not stable in Windows PowerShell, so select explicitly to
+    # keep manifest order within an architecture.
+    $installer = $null
+    foreach ($preferredArchitecture in @('x64', 'x86', 'neutral', 'arm64')) {
+        $installer = $availableInstallers | Where-Object { $_.Architecture -eq $preferredArchitecture } | Select-Object -First 1
+        if ($installer) {
+            break
+        }
+    }
+    if (-not $installer) {
+        $installer = $availableInstallers[0]
+    }
     $uri = [Uri]$installer.InstallerUrl
     if (-not $uri.IsAbsoluteUri -or $uri.Scheme -ne [Uri]::UriSchemeHttps) {
         Write-Error -Exception ([System.Security.SecurityException]::new("Installer URL must use HTTPS: $($installer.InstallerUrl)")) -ErrorId InsecureInstallerUrl -Category SecurityError -TargetObject $installer.InstallerUrl -ErrorAction Stop
@@ -100,11 +109,17 @@ function Save-WingetInstaller {
         Write-Error -Exception ([System.Security.SecurityException]::new('Installer manifest does not provide a SHA256 hash. Use -SkipHashValidation to download without verification.')) -ErrorId InstallerHashMissing -Category SecurityError -TargetObject $installer.InstallerUrl -ErrorAction Stop
     }
 
-    $filename = [IO.Path]::GetFileName($uri.LocalPath)
-    if (-not [IO.Path]::GetExtension($filename)) {
+    # Replace characters that Windows does not allow in file names. A colon
+    # would otherwise write to an alternate data stream.
+    $filename = [IO.Path]::GetFileName($uri.LocalPath) -replace '[<>:"/\\|?*\x00-\x1F]', '_'
+    # URLs can end in text such as "download.php" or "App-1.2.3".
+    $installerExtensions = @('.exe', '.msi', '.msix', '.msixbundle', '.appx', '.appxbundle', '.zip')
+    if ([IO.Path]::GetExtension($filename) -notin $installerExtensions) {
         $extension = switch ($installer.InstallerType) {
             'msi' { '.msi' }
+            'wix' { '.msi' }
             'msix' { '.msix' }
+            'appx' { '.appx' }
             'zip' { '.zip' }
             default { '.exe' }
         }
@@ -131,9 +146,18 @@ function Save-WingetInstaller {
     $temporaryPath = Join-Path -Path $destinationPath -ChildPath ".$filename.$([Guid]::NewGuid().ToString('N')).download"
     try {
         try {
+            $downloaded = $false
             if (Get-Command -Name Start-BitsTransfer -ErrorAction SilentlyContinue) {
-                Start-BitsTransfer -Source $installer.InstallerUrl -Destination $temporaryPath -Description "Downloading $($package.PackageName)"
-            } else {
+                try {
+                    Start-BitsTransfer -Source $installer.InstallerUrl -Destination $temporaryPath -Description "Downloading $($package.PackageName)" -ErrorAction Stop
+                    $downloaded = $true
+                } catch {
+                    # BITS is unavailable in some sessions, such as remoting and
+                    # services, and rejects servers without range support.
+                    Write-Verbose "BITS transfer failed. Trying a direct download: $_"
+                }
+            }
+            if (-not $downloaded) {
                 Invoke-WebRequest -Uri $installer.InstallerUrl -OutFile $temporaryPath -UseBasicParsing
             }
         } catch {

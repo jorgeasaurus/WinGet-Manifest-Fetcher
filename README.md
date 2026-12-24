@@ -96,10 +96,16 @@ Save-WingetInstaller -App 'Mozilla.Firefox' -WhatIf
 it places the installer at its final path. Use `-SkipHashValidation` only when
 the manifest does not contain a hash.
 
+`Get-LatestWingetVersion` orders versions with the WinGet client's rules. It
+ignores prerelease versions unless a package has no stable version. If GitHub
+returns an error for the newest version, the command fails. It does not return
+an older version.
+
 ## Cache
 
 The module caches successful queries for 60 minutes. It removes expired,
-invalid, or incompatible entries automatically.
+invalid, or incompatible entries automatically. If the account has no home
+directory, the module disables the cache.
 
 Default locations:
 

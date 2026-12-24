@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
   schedule:
     - cron: '17 6 * * 1'
@@ -74,6 +75,7 @@ jobs:
   publish:
     if: >-
       always() &&
+      github.ref == 'refs/heads/main' &&
       github.event_name != 'schedule' &&
       needs.validate.result == 'success' &&
       (github.event_name == 'push' || needs.integration.result == 'success')

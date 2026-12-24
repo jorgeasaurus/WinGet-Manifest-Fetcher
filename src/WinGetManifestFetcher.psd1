@@ -1,6 +1,6 @@
 @{
     RootModule = 'WinGetManifestFetcher.psm1'
-    ModuleVersion = '1.6.0'
+    ModuleVersion = '1.7.0'
     GUID = 'a7d2e4f8-9b3c-4d5e-8f1a-2c3b4a5d6e7f'
     Author = 'WinGet Manifest Fetcher Contributors'
     CompanyName = 'Jorgeasaurus'
@@ -39,11 +39,16 @@
             LicenseUri = 'https://github.com/jorgeasaurus/WinGet-Manifest-Fetcher/blob/main/LICENSE'
             ProjectUri = 'https://github.com/jorgeasaurus/WinGet-Manifest-Fetcher'
             ReleaseNotes = @'
-## Version 1.6.0
-- Native GitHub REST requests with token-based authentication
-- Reliable package search, version ordering, and nested publisher traversal
-- Staged HTTPS installer downloads with fail-closed SHA256 validation
-- Hardened build, test, coverage, and publishing gates
+## Version 1.7.0
+- Report network and rate-limit errors instead of returning an older version
+- Order versions with the WinGet client's rules, including v prefixes and suffixes
+- Stop skipping stable versions that contain letters such as x
+- Return the newest prerelease when a package has no stable version
+- Read metadata when the default locale is not en-US
+- Inherit ProductCode and merge InstallerSwitches from the manifest root
+- Prefer exact name matches in broad searches
+- Fall back to a direct download when BITS fails, and correct saved file names
+- Import without a home directory
 '@
         }
     }

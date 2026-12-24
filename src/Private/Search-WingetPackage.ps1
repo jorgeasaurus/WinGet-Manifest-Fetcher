@@ -83,5 +83,15 @@ function Search-WingetPackage {
         $page++
     } while ($searchItems.Count -eq 100 -and (($page - 1) * 100) -lt $searchResult.total_count -and $page -le 10)
 
-    return $candidates
+    # Try exact name matches first. Otherwise, a related package that GitHub
+    # ranks higher could be returned instead of the requested package.
+    $isExactMatch = {
+        param($Candidate)
+        $normalizedApp -and $normalizedApp -in @(
+            ($Candidate.PackageId -replace '[^\p{L}\p{Nd}]', '')
+            ($Candidate.Package -replace '[^\p{L}\p{Nd}]', '')
+        )
+    }
+    @($candidates | Where-Object { & $isExactMatch $_ })
+    @($candidates | Where-Object { -not (& $isExactMatch $_) })
 }
