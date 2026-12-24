@@ -99,7 +99,7 @@ the manifest does not contain a hash.
 `Get-LatestWingetVersion` orders versions with the WinGet client's rules. It
 ignores prerelease versions unless a package has no stable version. If GitHub
 returns an error for the newest version, the command fails. It does not return
-an older version.
+an older version or a different search match.
 
 ## Cache
 
@@ -179,8 +179,8 @@ They do not claim full ASD-STE100 conformance.
   Set `GITHUB_TOKEN` before you search with a broad name.
 - If GitHub limits your requests, use an exact identifier, set `GITHUB_TOKEN`,
   or supply `-VersionSource`.
-- If YAML parsing fails, update `powershell-yaml`. The module skips malformed
-  package versions.
+- If YAML parsing fails, update `powershell-yaml`. The command fails if it cannot
+  parse the installer manifest for the newest version.
 - If `YamlDotNet.Core.Parser` fails on Windows ARM64, use Windows PowerShell 5.1.
   This error comes from an upstream `powershell-yaml` compatibility issue.
 

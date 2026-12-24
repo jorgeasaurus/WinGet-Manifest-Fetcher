@@ -142,6 +142,12 @@ function Get-LatestWingetVersion {
                 continue
             }
 
+            # Try another search match only when this one is not usable. After any
+            # other failure, a different package would be a wrong answer.
+            if ($_.Exception -isnot [System.Management.Automation.ItemNotFoundException] -and
+                $_.Exception -isnot [System.IO.InvalidDataException]) {
+                $PSCmdlet.ThrowTerminatingError($_)
+            }
             if (-not $firstError) {
                 $firstError = $_
             }
@@ -337,6 +343,12 @@ function Get-LatestWingetVersion {
             return $result
 
         } catch {
+            # Try another search match only when this one is not usable. After any
+            # other failure, a different package would be a wrong answer.
+            if ($_.Exception -isnot [System.Management.Automation.ItemNotFoundException] -and
+                $_.Exception -isnot [System.IO.InvalidDataException]) {
+                $PSCmdlet.ThrowTerminatingError($_)
+            }
             if (-not $firstError) {
                 $firstError = $_
             }

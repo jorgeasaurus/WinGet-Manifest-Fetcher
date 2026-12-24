@@ -127,6 +127,32 @@ Installers:
         Should -Invoke Set-CacheItem -Times 0 -Exactly -ModuleName WinGetManifestFetcher
     }
 
+    It 'does not return another search match after a <Stage> failure' -ForEach @(
+        @{ Stage = 'package lookup' }
+        @{ Stage = 'version directory' }
+        @{ Stage = 'manifest download' }
+    ) {
+        Mock Resolve-WingetPackage {
+            foreach ($name in 'First', 'Second') {
+                [PSCustomObject]@{ Publisher = 'Test'; Package = $name; PackageId = "Test.$name"; Path = "manifests/t/Test/$name" }
+            }
+        } -ModuleName WinGetManifestFetcher
+        switch ($Stage) {
+            'package lookup' {
+                Mock Get-WingetPackageVersionEntry { throw 'temporary failure' } -ModuleName WinGetManifestFetcher -ParameterFilter { $Path -like '*/First' }
+            }
+            'version directory' {
+                Mock Get-GitHubContent { throw 'temporary failure' } -ModuleName WinGetManifestFetcher -ParameterFilter { $Path -like '*/First/*' }
+            }
+            'manifest download' { $script:failedUri = 'Test.App.installer.yaml' }
+        }
+
+        { Get-LatestWingetVersion 'Some App' } | Should -Throw '*temporary failure*'
+
+        Should -Invoke Get-WingetPackageVersionEntry -Times 0 -Exactly -ModuleName WinGetManifestFetcher -ParameterFilter { $Path -like '*/Second' }
+        Should -Invoke Set-CacheItem -Times 0 -Exactly -ModuleName WinGetManifestFetcher
+    }
+
     It 'warns and does not cache when <File> cannot be read' -ForEach @(
         @{ File = 'Test.App.yaml' }
         @{ File = 'Test.App.locale.de-DE.yaml' }
