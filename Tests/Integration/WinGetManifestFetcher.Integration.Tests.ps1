@@ -24,6 +24,22 @@ Describe 'WinGetManifestFetcher live GitHub boundary' -Tag 'Integration' {
         $result.PackageIdentifier | Should -Match '^Python\.'
         $result.ManifestPath | Should -Match '^manifests/p/Python/'
     }
+
+    It 'resolves a package that contains nested packages' {
+        $result = Get-LatestWingetVersion -App 'Mozilla.Firefox' -ErrorAction Stop
+
+        $result.PackageIdentifier | Should -Be 'Mozilla.Firefox'
+        $result.PackageVersion | Should -Match '^\d+(\.\d+)+$'
+        $result.PackageName | Should -Not -BeNullOrEmpty
+    }
+
+    It 'downloads and verifies a real installer' {
+        $result = Save-WingetInstaller -App '7zip.7zip' -Architecture x64 -Path $TestDrive -PassThru -ErrorAction Stop
+
+        $result.HashVerified | Should -BeTrue
+        $result.Extension | Should -BeIn @('.exe', '.msi')
+        $result.Length | Should -BeGreaterThan 1MB
+    }
 }
 
 AfterAll {

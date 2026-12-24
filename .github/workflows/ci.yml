@@ -1,0 +1,44 @@
+name: CI
+
+# This workflow only tests. It has no access to the PSGallery key.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PowerShell 7
+            shell: pwsh
+          - name: Windows PowerShell 5.1
+            shell: powershell
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build, test, and analyze
+        run: |
+          $PSVersionTable
+          ./build.ps1 -Task Build,Test,Analyze -Bootstrap
+
+      - name: Run live integration tests
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./build.ps1 -Task Integration
