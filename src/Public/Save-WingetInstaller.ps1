@@ -111,7 +111,9 @@ function Save-WingetInstaller {
 
     # Replace characters that Windows does not allow in file names. A colon
     # would otherwise write to an alternate data stream.
-    $filename = [IO.Path]::GetFileName($uri.LocalPath) -replace '[<>:"/\\|?*\x00-\x1F]', '_'
+    # Do not use GetFileName: Windows PowerShell treats a colon as a separator
+    # and rejects other invalid characters.
+    $filename = @($uri.LocalPath -split '[\\/]')[-1] -replace '[<>:"|?*\x00-\x1F]', '_'
     # URLs can end in text such as "download.php" or "App-1.2.3".
     $installerExtensions = @('.exe', '.msi', '.msix', '.msixbundle', '.appx', '.appxbundle', '.zip')
     if ([IO.Path]::GetExtension($filename) -notin $installerExtensions) {

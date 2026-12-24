@@ -274,6 +274,7 @@ Describe 'Save-WingetInstaller' {
         @{ Url = 'https://example.test/App-1.2.3'; Type = 'inno'; Expected = 'Test.App_1.0_x64.exe' }
         @{ Url = 'https://example.test/download'; Type = 'appx'; Expected = 'Test.App_1.0_x64.appx' }
         @{ Url = 'https://example.test/App%3Astream.exe'; Type = 'exe'; Expected = 'App_stream.exe' }
+        @{ Url = 'https://example.test/App%7Cx64.exe'; Type = 'exe'; Expected = 'App_x64.exe' }
         @{ Url = 'https://example.test/App.msixbundle'; Type = 'msix'; Expected = 'App.msixbundle' }
     ) {
         $package = [PSCustomObject]@{
