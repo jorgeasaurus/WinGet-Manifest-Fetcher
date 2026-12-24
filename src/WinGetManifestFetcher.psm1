@@ -8,7 +8,7 @@
     installer information from WinGet manifests without requiring the WinGet client to be installed.
 .NOTES
     Author: WinGet Manifest Fetcher Contributors
-    Version: 1.6.0
+    Version: 1.7.0
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -28,22 +28,33 @@ if ($PSEdition -eq 'Desktop' -and [int][Net.ServicePointManager]::SecurityProtoc
 # Cache configuration
 $script:CacheEnabled = $true
 # Cross-platform cache directory configuration
+$cacheRoot = $null
+$cacheChildPath = 'WinGetManifestFetcher'
 if ($IsWindows -or (-not (Test-Path Variable:IsWindows) -and $env:OS -eq 'Windows_NT')) {
     # Windows
-    $script:CacheDirectory = Join-Path -Path ([Environment]::GetFolderPath('LocalApplicationData')) -ChildPath (Join-Path -Path 'WinGetManifestFetcher' -ChildPath 'Cache')
-} elseif ($IsMacOS -or (-not (Test-Path Variable:IsMacOS) -and $env:OS -ne 'Windows_NT' -and (uname) -eq 'Darwin')) {
+    $cacheRoot = [Environment]::GetFolderPath('LocalApplicationData')
+    $cacheChildPath = Join-Path -Path 'WinGetManifestFetcher' -ChildPath 'Cache'
+} elseif ($IsMacOS) {
     # macOS
-    $script:CacheDirectory = Join-Path -Path $HOME -ChildPath (Join-Path -Path 'Library' -ChildPath (Join-Path -Path 'Caches' -ChildPath 'WinGetManifestFetcher'))
-} else {
-    # Linux and other Unix-like systems
-    if ($env:XDG_CACHE_HOME) {
-        $script:CacheDirectory = Join-Path -Path $env:XDG_CACHE_HOME -ChildPath 'WinGetManifestFetcher'
-    } else {
-        $script:CacheDirectory = Join-Path -Path (Join-Path -Path $HOME -ChildPath '.cache') -ChildPath 'WinGetManifestFetcher'
+    if ($HOME) {
+        $cacheRoot = Join-Path -Path $HOME -ChildPath (Join-Path -Path 'Library' -ChildPath 'Caches')
     }
+} elseif ($env:XDG_CACHE_HOME) {
+    # Linux and other Unix-like systems
+    $cacheRoot = $env:XDG_CACHE_HOME
+} elseif ($HOME) {
+    $cacheRoot = Join-Path -Path $HOME -ChildPath '.cache'
+}
+
+$script:CacheDirectory = if ($cacheRoot) { Join-Path -Path $cacheRoot -ChildPath $cacheChildPath } else { $null }
+if (-not $script:CacheDirectory) {
+    # Some service accounts and containers have no home directory. Do not use a
+    # shared temporary directory: other users could change cached URLs and hashes.
+    Write-Warning 'No user cache directory is available. Caching is disabled.'
+    $script:CacheEnabled = $false
 }
 $script:CacheExpirationMinutes = 60  # Default cache expiration time
-$script:CacheVersion = '1.0'  # Cache version for invalidation
+$script:CacheVersion = '1.1'  # Cache version for invalidation
 
 if (-not $env:GITHUB_TOKEN) {
     Write-Warning "No GitHub authentication configured. API rate limits will apply. Set the GITHUB_TOKEN environment variable to authenticate."

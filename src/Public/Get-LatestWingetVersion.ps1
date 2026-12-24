@@ -9,9 +9,10 @@ function Get-LatestWingetVersion {
         metadata from the package manifest, locale information, and installer details.
     
     .PARAMETER App
-        The application name or ID to search for in the WinGet repository. Can be:
+        The package to look up in the WinGet repository. GitHub does not index this
+        repository for search, so display names such as "Visual Studio Code" do not
+        work. Can be:
         - Full package identifier (e.g., "Microsoft.VisualStudioCode")
-        - Package name (e.g., "Visual Studio Code")
         - Publisher/Package format (e.g., "Microsoft/VisualStudioCode")
     
     .PARAMETER VersionSource
@@ -20,7 +21,7 @@ function Get-LatestWingetVersion {
         When provided, skips the search and goes directly to the specified path.
     
     .EXAMPLE
-        Get-LatestWingetVersion -App "Greenshot"
+        Get-LatestWingetVersion -App "Greenshot.Greenshot"
         Returns all information for the latest version of Greenshot.
     
     .EXAMPLE
@@ -142,6 +143,12 @@ function Get-LatestWingetVersion {
                 continue
             }
 
+            # Try another search match only when this one is not usable. After any
+            # other failure, a different package would be a wrong answer.
+            if ($_.Exception -isnot [System.Management.Automation.ItemNotFoundException] -and
+                $_.Exception -isnot [System.IO.InvalidDataException]) {
+                $PSCmdlet.ThrowTerminatingError($_)
+            }
             if (-not $firstError) {
                 $firstError = $_
             }
@@ -157,34 +164,9 @@ function Get-LatestWingetVersion {
                 continue
             }
 
-            if ($package.Path -eq 'manifests/m/Mozilla/Firefox') {
-                $versionDirs = $versionDirs | Where-Object { $_.name -match '^([\d]+(?:\.[\d]+)*)' }
-            }
-
             # Sort versions and get the latest
             Write-Verbose "Found $($versionDirs.Count) versions. Determining latest version..."
-            $ignoreFolders = 'X|VideoCapture|Telegraph|WiiBalanceBoard|Extension|Module|CN|\.validation|Preview|Nightly|Beta|Alpha|Experimental|Canary|Dev|Test|RC|ReleaseCandidate|LTS|EXE'
-            $sortedVersions = @($versionDirs |
-                Where-Object { $_.type -eq 'dir' -and $_.name -notmatch $ignoreFolders } |
-                Sort-Object -Property @{
-                Expression = {
-                    # Extract the numeric prefix (e.g. "1.2.69.448" from "1.2.69.448.ge76b8882")
-                    if ($_.name -match '^([\d]+(?:\.[\d]+)*)') {
-                        # [Version] supports at most four components. Build a lexical key
-                        # whose component lengths and values preserve numeric ordering.
-                        ($Matches[1] -split '\.' | ForEach-Object {
-                            $component = $_.TrimStart('0')
-                            if ($component.Length -eq 0) {
-                                $component = '0'
-                            }
-                            '{0:D10}:{1}' -f $component.Length, $component
-                        }) -join '.'
-                    } else {
-                        # No leading numeric portion: sort by raw name
-                        $_.name
-                    }
-                }
-            } -Descending)
+            $sortedVersions = @(Get-WingetSortedVersionEntry -Entry $versionDirs)
 
             if (-not $sortedVersions -or $sortedVersions.Count -eq 0) {
                 Write-Verbose "No valid versions found for $($package.PackageId)"
@@ -197,7 +179,7 @@ function Get-LatestWingetVersion {
             # Starting from the most recent version, find the first with a valid installer manifest
             $installerManifest = $null
             $defaultManifest = $null
-            $localeManifest = $null
+            $localeManifests = @()
             $versionContentError = $null
             for ($i = 0; $i -lt $sortedVersions.Count; $i++) {
 
@@ -212,6 +194,11 @@ function Get-LatestWingetVersion {
                     $manifestContent = Get-GitHubContent -OwnerName $script:WinGetRepoOwner -RepositoryName $script:WinGetRepoName -Path $versionPath -ErrorAction Stop
                     $manifestFiles = @($manifestContent.Entries)
                 } catch {
+                    # Only a missing directory justifies an older version. After
+                    # any other failure, an older version would be a wrong answer.
+                    if ($_.Exception -isnot [System.Management.Automation.ItemNotFoundException]) {
+                        throw
+                    }
                     if (-not $versionContentError) {
                         $versionContentError = $_
                     }
@@ -222,7 +209,7 @@ function Get-LatestWingetVersion {
                 # Find the manifest files
                 $installerManifest = $manifestFiles | Where-Object { $_.name -like '*installer.yaml' } | Select-Object -First 1
                 $defaultManifest = $manifestFiles | Where-Object { $_.name -like '*.yaml' -and $_.name -notlike '*installer.yaml' -and $_.name -notlike '*.locale.*.yaml' } | Select-Object -First 1
-                $localeManifest = $manifestFiles | Where-Object { $_.name -like '*.locale.en-US.yaml' } | Select-Object -First 1
+                $localeManifests = @($manifestFiles | Where-Object { $_.name -like '*.locale.*.yaml' })
 
                 # If installer manifest found, break the loop
                 if ($installerManifest) {
@@ -255,24 +242,37 @@ function Get-LatestWingetVersion {
             $installerData = ConvertFrom-Yaml -Yaml $installerContent -ErrorAction Stop
 
             # Parse default manifest for package metadata
+            $metadataComplete = $true
             $packageData = @{}
             if ($defaultManifest) {
                 try {
                     $defaultContent = Invoke-RestMethod -Uri $defaultManifest.download_url -ErrorAction Stop
                     $packageData = ConvertFrom-Yaml -Yaml $defaultContent -ErrorAction Stop
                 } catch {
-                    Write-Verbose "Could not parse default manifest: $_"
+                    $metadataComplete = $false
+                    Write-Warning "Metadata for $($package.PackageId) is incomplete. Could not read $($defaultManifest.name): $_"
                 }
             }
 
             # Parse locale manifest for additional metadata
             $localeData = @{}
+            $localeManifest = $localeManifests | Where-Object { $_.name -like '*.locale.en-US.yaml' } | Select-Object -First 1
+            if (-not $localeManifest -and $packageData['DefaultLocale']) {
+                $localeSuffix = ".locale.$($packageData['DefaultLocale']).yaml"
+                $localeManifest = $localeManifests |
+                    Where-Object { $_.name.EndsWith($localeSuffix, [System.StringComparison]::OrdinalIgnoreCase) } |
+                    Select-Object -First 1
+            }
+            if (-not $localeManifest) {
+                $localeManifest = $localeManifests | Select-Object -First 1
+            }
             if ($localeManifest) {
                 try {
                     $localeContent = Invoke-RestMethod -Uri $localeManifest.download_url -ErrorAction Stop
                     $localeData = ConvertFrom-Yaml -Yaml $localeContent -ErrorAction Stop
                 } catch {
-                    Write-Verbose "Could not parse locale manifest: $_"
+                    $metadataComplete = $false
+                    Write-Warning "Metadata for $($package.PackageId) is incomplete. Could not read $($localeManifest.name): $_"
                 }
             }
 
@@ -285,7 +285,9 @@ function Get-LatestWingetVersion {
             )
             $metadataProps = [ordered]@{
                 PackageIdentifier = $installerData.PackageIdentifier
-                PackageVersion    = $installerData.PackageVersion
+                # YAML can read an unquoted version as a number or date. The
+                # directory name is always the exact version text.
+                PackageVersion    = if ($installerData.PackageVersion -is [string]) { $installerData.PackageVersion } else { $checkVersion.name }
             }
             foreach ($field in $metadataFields) {
                 $metadataProps[$field] = if ($localeData[$field]) { $localeData[$field] }
@@ -302,16 +304,29 @@ function Get-LatestWingetVersion {
 
             $installerObjects = [System.Collections.Generic.List[object]]::new()
             foreach ($installer in $installers) {
+                # WinGet merges switches by name. Installer values take precedence.
+                $installerSwitches = $installer.InstallerSwitches
+                if ($installerSwitches -and $installerData.InstallerSwitches) {
+                    $installerSwitches = @{}
+                    foreach ($switchSet in @($installerData.InstallerSwitches, $installer.InstallerSwitches)) {
+                        foreach ($switchName in $switchSet.Keys) {
+                            $installerSwitches[$switchName] = $switchSet[$switchName]
+                        }
+                    }
+                } elseif (-not $installerSwitches) {
+                    $installerSwitches = $installerData.InstallerSwitches
+                }
+
                 $installerObj = [PSCustomObject]@{
                     Architecture      = $installer.Architecture
                     InstallerType     = if ($installer.InstallerType) { $installer.InstallerType } else { $installerData.InstallerType }
                     InstallerUrl      = $installer.InstallerUrl
                     InstallerSha256   = $installer.InstallerSha256
                     Scope             = if ($installer.Scope) { $installer.Scope } else { $installerData.Scope }
-                    InstallerSwitches = if ($installer.InstallerSwitches) { $installer.InstallerSwitches } else { $installerData.InstallerSwitches }
+                    InstallerSwitches = $installerSwitches
                     UpgradeBehavior   = if ($installer.UpgradeBehavior) { $installer.UpgradeBehavior } else { $installerData.UpgradeBehavior }
                     Dependencies      = if ($installer.Dependencies) { $installer.Dependencies } else { $installerData.Dependencies }
-                    ProductCode       = $installer.ProductCode
+                    ProductCode       = if ($installer.ProductCode) { $installer.ProductCode } else { $installerData.ProductCode }
                     FileExtensions    = if ($installer.FileExtensions) { $installer.FileExtensions } else { $installerData.FileExtensions }
                     Protocols         = if ($installer.Protocols) { $installer.Protocols } else { $installerData.Protocols }
                     Commands          = if ($installer.Commands) { $installer.Commands } else { $installerData.Commands }
@@ -323,10 +338,18 @@ function Get-LatestWingetVersion {
             # Add installers to result
             $result.Installers = $installerObjects
 
-            Set-CacheItem -Key $cacheKey -Data $result
+            if ($metadataComplete) {
+                Set-CacheItem -Key $cacheKey -Data $result
+            }
             return $result
 
         } catch {
+            # Try another search match only when this one is not usable. After any
+            # other failure, a different package would be a wrong answer.
+            if ($_.Exception -isnot [System.Management.Automation.ItemNotFoundException] -and
+                $_.Exception -isnot [System.IO.InvalidDataException]) {
+                $PSCmdlet.ThrowTerminatingError($_)
+            }
             if (-not $firstError) {
                 $firstError = $_
             }
@@ -340,7 +363,7 @@ function Get-LatestWingetVersion {
         $PSCmdlet.ThrowTerminatingError($firstError)
     }
 
-    $exception = [System.Management.Automation.ItemNotFoundException]::new("Package not found: $App", $notFoundCause)
+    $exception = [System.Management.Automation.ItemNotFoundException]::new("Package not found: $App. Use an exact package identifier such as 'Publisher.Package'. To find the identifier, use 'winget search' or Get-WingetPackagesByPublisher.", $notFoundCause)
     $errorRecord = [System.Management.Automation.ErrorRecord]::new(
         $exception,
         'PackageNotFound',

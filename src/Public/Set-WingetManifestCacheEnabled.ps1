@@ -21,6 +21,11 @@ function Set-WingetManifestCacheEnabled {
         [bool]$Enabled
     )
     
+    if ($Enabled -and -not $script:CacheDirectory) {
+        Write-Error -Message 'Caching requires a user cache directory, and none is available.' -ErrorId CacheDirectoryUnavailable -Category ObjectNotFound
+        return
+    }
+
     $script:CacheEnabled = $Enabled
     
     if ($Enabled) {

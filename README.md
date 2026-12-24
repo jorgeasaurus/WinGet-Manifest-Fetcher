@@ -44,7 +44,7 @@ Import-Module ./output/WinGetManifestFetcher/WinGetManifestFetcher.psd1
 ## GitHub authentication
 
 Exact package identifiers and repository paths work without authentication.
-Broad package-name search requires a token:
+A token raises GitHub's rate limit. Partial publisher search requires one:
 
 ```powershell
 $env:GITHUB_TOKEN = 'your-token'
@@ -74,8 +74,7 @@ Use `Get-Help <command> -Full` for complete parameter documentation.
 $package = Get-LatestWingetVersion -App 'Microsoft.PowerToys'
 $package.Installers | Where-Object Architecture -eq 'x64'
 
-# Search by display name (requires GITHUB_TOKEN) or use a known repository path.
-Get-LatestWingetVersion -App 'Visual Studio Code'
+# Use a known repository path.
 Get-LatestWingetVersion -App '7zip.7zip' `
     -VersionSource 'manifests/7/7zip/7zip'
 
@@ -96,10 +95,16 @@ Save-WingetInstaller -App 'Mozilla.Firefox' -WhatIf
 it places the installer at its final path. Use `-SkipHashValidation` only when
 the manifest does not contain a hash.
 
+`Get-LatestWingetVersion` orders versions with the WinGet client's rules. It
+ignores prerelease versions unless a package has no stable version. If GitHub
+returns an error for the newest version, the command fails. It does not return
+an older version or a different search match.
+
 ## Cache
 
 The module caches successful queries for 60 minutes. It removes expired,
-invalid, or incompatible entries automatically.
+invalid, or incompatible entries automatically. If the account has no home
+directory, the module disables the cache.
 
 Default locations:
 
@@ -170,11 +175,13 @@ They do not claim full ASD-STE100 conformance.
 - If PowerShell cannot load the source module, include the relative-path marker
   and manifest extension: `./src/WinGetManifestFetcher.psd1`.
 - If the module cannot find a package, verify its identifier in `winget-pkgs`.
-  Set `GITHUB_TOKEN` before you search with a broad name.
+  Display names such as `Visual Studio Code` do not work, because GitHub does
+  not index `winget-pkgs` for search. Use `winget search` or
+  `Get-WingetPackagesByPublisher` to find the identifier.
 - If GitHub limits your requests, use an exact identifier, set `GITHUB_TOKEN`,
   or supply `-VersionSource`.
-- If YAML parsing fails, update `powershell-yaml`. The module skips malformed
-  package versions.
+- If YAML parsing fails, update `powershell-yaml`. The command fails if it cannot
+  parse the installer manifest for the newest version.
 - If `YamlDotNet.Core.Parser` fails on Windows ARM64, use Windows PowerShell 5.1.
   This error comes from an upstream `powershell-yaml` compatibility issue.
 

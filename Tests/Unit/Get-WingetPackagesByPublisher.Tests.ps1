@@ -49,6 +49,17 @@ Describe 'Get-WingetPackagesByPublisher' {
         Should -Invoke Get-LatestWingetVersion -Times 1 -Exactly -ModuleName WinGetManifestFetcher
     }
 
+    It 'warns and does not cache when a version lookup fails temporarily' {
+        Mock Get-LatestWingetVersion { throw 'API rate limit exceeded' } -ModuleName WinGetManifestFetcher
+
+        $result = Get-WingetPackagesByPublisher Python -IncludeVersions -WarningVariable warnings -WarningAction SilentlyContinue
+
+        $result | Should -HaveCount 2
+        $result.LatestVersion | Should -Be @($null, $null)
+        $warnings | Should -BeLike '*latest version for 2 package(s)*'
+        Should -Invoke Set-CacheItem -Times 0 -Exactly -ModuleName WinGetManifestFetcher
+    }
+
     It 'returns cached packages without resolving publishers' {
         Mock Get-CacheItem {
             [PSCustomObject]@{ PackageIdentifier = 'Python.Python.3.13' }

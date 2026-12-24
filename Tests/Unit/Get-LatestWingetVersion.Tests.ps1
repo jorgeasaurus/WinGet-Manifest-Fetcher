@@ -159,14 +159,14 @@ Describe 'Get-LatestWingetVersion - Edge Cases' {
             
             $result = Get-LatestWingetVersion -App 'Test.Package' -VersionSource 'manifests/t/Test/Package'
             
-            # 2.0.0-beta is filtered by ignoreFolders (contains 'Beta'); 1.10.0 is the highest remaining
+            # Stable versions take precedence over the 2.0.0-beta prerelease.
             $result.PackageVersion | Should -Be '1.10.0'
         }
 
         It 'Should match the validation folder dot literally' {
             Mock -CommandName Get-WingetPackageVersionEntry -MockWith {
                 @(
-                    [PSCustomObject]@{ name = '1.0.0'; type = 'dir' }
+                    [PSCustomObject]@{ name = '.validation'; type = 'dir' }
                     [PSCustomObject]@{ name = 'Avalidation'; type = 'dir' }
                 )
             } -ModuleName WinGetManifestFetcher
@@ -422,12 +422,22 @@ Describe 'Get-LatestWingetVersion - Edge Cases' {
                 $Path -eq 'manifests/m/Microsoft/VisualStudioCode'
             }
         }
-        It 'Should require authentication for broad package-name search' {
+        It 'Should explain how to find an identifier when a name search is empty' {
+            # GitHub does not index winget-pkgs, so real searches return no items.
+            Mock -CommandName Invoke-WingetGitHubRequest -MockWith {
+                [PSCustomObject]@{ total_count = 0; incomplete_results = $false; items = @() }
+            } -ModuleName WinGetManifestFetcher
+
+            { Get-LatestWingetVersion -App 'Visual Studio Code' -ErrorAction Stop } |
+                Should -Throw 'Package not found: Visual Studio Code.*winget search*Get-WingetPackagesByPublisher*' -ErrorId 'PackageNotFound*'
+        }
+
+        It 'Should not search by name without authentication' {
             Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
             Mock -CommandName Invoke-WingetGitHubRequest -ModuleName WinGetManifestFetcher
 
             { Get-LatestWingetVersion -App 'Power Toys' -ErrorAction Stop } |
-                Should -Throw '*requires GITHUB_TOKEN*'
+                Should -Throw '*exact package identifier*'
             Should -Invoke -CommandName Invoke-WingetGitHubRequest -ModuleName WinGetManifestFetcher -Times 0 -Exactly
             Should -Invoke -CommandName Set-CacheItem -ModuleName WinGetManifestFetcher -Times 0 -Exactly
         }
@@ -807,7 +817,7 @@ ManifestVersion: 1.0.0
             Should -Invoke -CommandName Set-CacheItem -ModuleName WinGetManifestFetcher -Times 0 -Exactly
         }
 
-        It 'Should continue to an older version when the latest version directory fails' {
+        It 'Should continue to an older version when the latest version directory is missing' {
             Mock -CommandName Get-WingetPackageVersionEntry -MockWith {
                 @(
                     [PSCustomObject]@{ name = '1.0.0'; type = 'dir' }
@@ -824,13 +834,7 @@ ManifestVersion: 1.0.0
             } -ModuleName WinGetManifestFetcher -ParameterFilter { $Path -like '*/1.0.0' }
             
             Mock -CommandName Get-GitHubContent -MockWith {
-                $exception = [System.Net.WebException]::new('Latest version contents failed')
-                throw [System.Management.Automation.ErrorRecord]::new(
-                    $exception,
-                    'LatestVersionContentFailed',
-                    [System.Management.Automation.ErrorCategory]::ConnectionError,
-                    'manifests/t/Test/Package/2.0.0'
-                )
+                throw [System.Management.Automation.ItemNotFoundException]::new('Latest version was not found')
             } -ModuleName WinGetManifestFetcher -ParameterFilter { $Path -like '*/2.0.0' }
             
             Mock -CommandName Invoke-RestMethod -MockWith { '' } -ModuleName WinGetManifestFetcher
@@ -938,15 +942,12 @@ Describe 'Package candidate resolution' {
     }
 
     It 'Should reject a child package manifest as proof of an organizational prefix' {
-        Mock -CommandName Get-WingetGitHubTreeSha -MockWith { 'prefix-sha' } -ModuleName WinGetManifestFetcher
-        Mock -CommandName Get-WingetGitHubTree -MockWith {
-            param($TreeReference)
-            if ($TreeReference -eq 'prefix-sha') {
-                return [PSCustomObject]@{
-                    Entries = @([PSCustomObject]@{ path = '2'; type = 'tree'; sha = 'child-sha' })
-                }
+        Mock -CommandName Get-GitHubContent -MockWith {
+            [PSCustomObject]@{
+                Entries = @([PSCustomObject]@{ name = '2'; type = 'dir'; sha = 'child-sha' })
             }
-
+        } -ModuleName WinGetManifestFetcher
+        Mock -CommandName Get-WingetGitHubTree -MockWith {
             [PSCustomObject]@{
                 Entries = @([PSCustomObject]@{ path = 'Python.Python.2.installer.yaml'; type = 'blob'; sha = 'manifest-sha' })
             }
