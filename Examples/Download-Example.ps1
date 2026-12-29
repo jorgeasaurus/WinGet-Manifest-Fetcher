@@ -13,7 +13,7 @@ Write-Host "`nExample 2: Downloading Git installer with verbose output..." -Fore
 Save-WingetInstaller -App 'Git.Git' -Path './Downloads' -Force
 
 # Example 3: Download specific installer type
-Write-Host "`nExample 3: Downloading Notepad++ MSI installer..." -ForegroundColor Yellow
+Write-Host "`nExample 3: Downloading Notepad++ Nullsoft installer..." -ForegroundColor Yellow
 Save-WingetInstaller -App 'Notepad++.Notepad++' -Path './Downloads' -InstallerType 'nullsoft' -PassThru
 
 # Example 4: Using WhatIf to preview

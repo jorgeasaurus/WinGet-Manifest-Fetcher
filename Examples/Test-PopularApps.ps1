@@ -9,7 +9,8 @@
 #>
 
 # Import the module
-$modulePath = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath 'src', 'WinGetManifestFetcher.psd1'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$modulePath = Join-Path -Path (Join-Path -Path $projectRoot -ChildPath 'src') -ChildPath 'WinGetManifestFetcher.psd1'
 Import-Module $modulePath -Force -ErrorAction Stop
 
 # Verify module is loaded

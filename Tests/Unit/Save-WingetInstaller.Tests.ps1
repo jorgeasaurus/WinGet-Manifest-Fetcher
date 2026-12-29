@@ -302,6 +302,118 @@ Describe 'Save-WingetInstaller' {
         $result.HashVerified | Should -BeTrue
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ModuleName WinGetManifestFetcher
     }
+
+    It 'rejects null or empty InstallerUrl cleanly without throwing a Uri cast exception' {
+        $destination = Join-Path $TestDrive 'missing-url'
+        Mock Get-LatestWingetVersion {
+            [PSCustomObject]@{
+                PackageIdentifier = 'Microsoft.StoreApp'
+                PackageName = 'Store App'
+                PackageVersion = '1.0.0'
+                Installers = @([PSCustomObject]@{
+                    Architecture = 'neutral'
+                    InstallerType = 'msstore'
+                    InstallerUrl = $null
+                    InstallerSha256 = $null
+                })
+            }
+        } -ModuleName WinGetManifestFetcher
+
+        $failure = try { Save-WingetInstaller Microsoft.StoreApp -Path $destination -ErrorAction Stop } catch { $_ }
+
+        $failure.FullyQualifiedErrorId | Should -BeLike 'MissingInstallerUrl*'
+        Test-Path $destination | Should -BeFalse
+        Should -Invoke Invoke-WebRequest -ModuleName WinGetManifestFetcher -Times 0
+    }
+
+    It 'rejects malformed InstallerUrl cleanly' {
+        $destination = Join-Path $TestDrive 'malformed-url'
+        Mock Get-LatestWingetVersion {
+            [PSCustomObject]@{
+                PackageIdentifier = 'Test.BadUrl'
+                PackageName = 'Bad URL'
+                PackageVersion = '1.0.0'
+                Installers = @([PSCustomObject]@{
+                    Architecture = 'x64'
+                    InstallerType = 'exe'
+                    InstallerUrl = 'not a valid uri'
+                    InstallerSha256 = 'AA'
+                })
+            }
+        } -ModuleName WinGetManifestFetcher
+
+        $failure = try { Save-WingetInstaller Test.BadUrl -Path $destination -ErrorAction Stop } catch { $_ }
+
+        $failure.FullyQualifiedErrorId | Should -BeLike 'InsecureInstallerUrl*'
+        Test-Path $destination | Should -BeFalse
+        Should -Invoke Invoke-WebRequest -ModuleName WinGetManifestFetcher -Times 0
+    }
+
+    It 'sanitizes fallback filenames and keeps the saved file inside the destination directory' {
+        $destination = Join-Path $TestDrive 'sanitized-fallback'
+        Mock Get-LatestWingetVersion {
+            [PSCustomObject]@{
+                PackageIdentifier = 'Test:App/Name'
+                PackageName = 'Test App'
+                PackageVersion = '../../1.0?bad'
+                Installers = @([PSCustomObject]@{
+                    Architecture = 'x64'
+                    InstallerType = 'msi'
+                    InstallerUrl = 'https://example.test/download'
+                    InstallerSha256 = $null
+                })
+            }
+        } -ModuleName WinGetManifestFetcher
+
+        $result = Save-WingetInstaller 'Test.App' -Path $destination -SkipHashValidation -PassThru -WarningAction SilentlyContinue
+
+        $resolvedDestination = [IO.Path]::GetFullPath($destination)
+        $result.DirectoryName | Should -Be $resolvedDestination
+        $result.Name | Should -Not -Match '[\\/<>:"|?*]'
+        $result.Name | Should -Not -Match '\.\.'
+        $result.Extension | Should -Be '.msi'
+    }
+}
+
+Describe 'Save-WingetInstaller - ProgressPreference' {
+    It 'suppresses ProgressPreference locally during Invoke-WebRequest fallback and restores it afterward' {
+        $destination = Join-Path $TestDrive 'progress-pref'
+        Mock Get-LatestWingetVersion {
+            [PSCustomObject]@{
+                PackageIdentifier = '7zip.7zip'
+                PackageName = '7-Zip'
+                PackageVersion = '23.01'
+                Installers = @([PSCustomObject]@{
+                    Architecture = 'x64'
+                    InstallerType = 'exe'
+                    InstallerUrl = 'https://example.test/7z-x64.exe'
+                    InstallerSha256 = '9F64A747E1B97F131FABB6B447296C9B6F0201E79FB3C5356E6C77E89B6A806A'
+                })
+            }
+        } -ModuleName WinGetManifestFetcher
+        Mock Get-Command { $null } -ModuleName WinGetManifestFetcher -ParameterFilter { $Name -eq 'Start-BitsTransfer' }
+
+        $originalProgress = $ProgressPreference
+        $ProgressPreference = 'Continue'
+        InModuleScope WinGetManifestFetcher {
+            $script:observedProgress = $null
+            function script:Invoke-WebRequest {
+                [CmdletBinding()]
+                param($Uri, $OutFile, [switch]$UseBasicParsing)
+                $script:observedProgress = $ProgressPreference
+                [IO.File]::WriteAllBytes($OutFile, [byte[]](1, 2, 3, 4))
+            }
+        }
+        try {
+            $result = Save-WingetInstaller 7zip.7zip -Path $destination -PassThru
+            $result.HashVerified | Should -BeTrue
+            (InModuleScope WinGetManifestFetcher { $script:observedProgress }) | Should -Be 'SilentlyContinue'
+            $ProgressPreference | Should -Be 'Continue'
+        } finally {
+            InModuleScope WinGetManifestFetcher { Remove-Item Function:\Invoke-WebRequest -ErrorAction SilentlyContinue }
+            $ProgressPreference = $originalProgress
+        }
+    }
 }
 
 AfterAll {

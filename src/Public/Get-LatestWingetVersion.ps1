@@ -176,10 +176,13 @@ function Get-LatestWingetVersion {
             $latestVersion = $sortedVersions[0]
             Write-Verbose "Latest version: $($latestVersion.name)"
 
-            # Starting from the most recent version, find the first with a valid installer manifest
+            # Starting from the most recent version, find the first with a valid installer or singleton manifest
             $installerManifest = $null
             $defaultManifest = $null
             $localeManifests = @()
+            $installerData = $null
+            $packageData = @{}
+            $isSingletonManifest = $false
             $versionContentError = $null
             for ($i = 0; $i -lt $sortedVersions.Count; $i++) {
 
@@ -208,12 +211,38 @@ function Get-LatestWingetVersion {
 
                 # Find the manifest files
                 $installerManifest = $manifestFiles | Where-Object { $_.name -like '*installer.yaml' } | Select-Object -First 1
-                $defaultManifest = $manifestFiles | Where-Object { $_.name -like '*.yaml' -and $_.name -notlike '*installer.yaml' -and $_.name -notlike '*.locale.*.yaml' } | Select-Object -First 1
+                $singletonFileName = "$($package.PackageId).yaml"
+                $defaultManifest = $manifestFiles |
+                    Where-Object { $_.name -and $_.name.Equals($singletonFileName, [System.StringComparison]::OrdinalIgnoreCase) } |
+                    Select-Object -First 1
+                if (-not $defaultManifest) {
+                    $defaultManifest = $manifestFiles |
+                        Where-Object { $_.name -like '*.yaml' -and $_.name -notlike '*installer.yaml' -and $_.name -notlike '*.locale.*.yaml' } |
+                        Select-Object -First 1
+                }
                 $localeManifests = @($manifestFiles | Where-Object { $_.name -like '*.locale.*.yaml' })
 
                 # If installer manifest found, break the loop
                 if ($installerManifest) {
                     break
+                }
+
+                # Check if the version uses a singleton manifest (<PackageId>.yaml)
+                if ($defaultManifest) {
+                    Write-Verbose "No separate installer manifest found for version $($checkVersion.name); checking $($defaultManifest.name) as singleton manifest..."
+                    $singletonContent = Invoke-RestMethod -Uri $defaultManifest.download_url -ErrorAction Stop
+                    $singletonData = ConvertFrom-Yaml -Yaml $singletonContent -ErrorAction Stop
+                    if ($singletonData -and (
+                            ($singletonData.ManifestType -eq 'singleton') -or
+                            $singletonData.Installers -or
+                            $singletonData.InstallerUrl
+                        )) {
+                        $installerManifest = $defaultManifest
+                        $installerData = $singletonData
+                        $packageData = $singletonData
+                        $isSingletonManifest = $true
+                        break
+                    }
                 }
 
                 # No installer manifest found for this version
@@ -237,39 +266,71 @@ function Get-LatestWingetVersion {
             # Download and parse the manifests
             Write-Verbose "Parsing YAML manifest..."
 
-            # Parse installer manifest
-            $installerContent = Invoke-RestMethod -Uri $installerManifest.download_url -ErrorAction Stop
-            $installerData = ConvertFrom-Yaml -Yaml $installerContent -ErrorAction Stop
+            # Parse installer manifest (already parsed for singleton manifests)
+            if (-not $isSingletonManifest) {
+                $installerContent = Invoke-RestMethod -Uri $installerManifest.download_url -ErrorAction Stop
+                $installerData = ConvertFrom-Yaml -Yaml $installerContent -ErrorAction Stop
+            }
 
             # Parse default manifest for package metadata
             $metadataComplete = $true
-            $packageData = @{}
-            if ($defaultManifest) {
-                try {
-                    $defaultContent = Invoke-RestMethod -Uri $defaultManifest.download_url -ErrorAction Stop
-                    $packageData = ConvertFrom-Yaml -Yaml $defaultContent -ErrorAction Stop
-                } catch {
-                    $metadataComplete = $false
-                    Write-Warning "Metadata for $($package.PackageId) is incomplete. Could not read $($defaultManifest.name): $_"
+            if (-not $isSingletonManifest) {
+                $packageData = @{}
+                if ($defaultManifest) {
+                    try {
+                        $defaultContent = Invoke-RestMethod -Uri $defaultManifest.download_url -ErrorAction Stop
+                        $parsedDefault = ConvertFrom-Yaml -Yaml $defaultContent -ErrorAction Stop
+                        if ($parsedDefault) {
+                            $packageData = $parsedDefault
+                        }
+                    } catch {
+                        $metadataComplete = $false
+                        Write-Warning "Metadata for $($package.PackageId) is incomplete. Could not read $($defaultManifest.name): $_"
+                    }
                 }
             }
 
-            # Parse locale manifest for additional metadata
+            # Parse locale manifests: load DefaultLocale first, then merge any sparse en-US overrides on top
             $localeData = @{}
-            $localeManifest = $localeManifests | Where-Object { $_.name -like '*.locale.en-US.yaml' } | Select-Object -First 1
-            if (-not $localeManifest -and $packageData['DefaultLocale']) {
+            $manifestsToLoad = [System.Collections.Generic.List[object]]::new()
+            $defaultLocaleManifest = $null
+            if ($packageData['DefaultLocale']) {
                 $localeSuffix = ".locale.$($packageData['DefaultLocale']).yaml"
-                $localeManifest = $localeManifests |
+                $defaultLocaleManifest = $localeManifests |
                     Where-Object { $_.name.EndsWith($localeSuffix, [System.StringComparison]::OrdinalIgnoreCase) } |
                     Select-Object -First 1
             }
-            if (-not $localeManifest) {
-                $localeManifest = $localeManifests | Select-Object -First 1
+            $enUsLocaleManifest = $localeManifests |
+                Where-Object { $_.name -like '*.locale.en-US.yaml' } |
+                Select-Object -First 1
+
+            if ($defaultLocaleManifest) {
+                $manifestsToLoad.Add($defaultLocaleManifest)
+            } elseif ($enUsLocaleManifest) {
+                $manifestsToLoad.Add($enUsLocaleManifest)
+            } elseif ($localeManifests.Count -gt 0) {
+                $manifestsToLoad.Add($localeManifests[0])
             }
-            if ($localeManifest) {
+
+            if ($enUsLocaleManifest -and -not ($manifestsToLoad | Where-Object { $_.name.Equals($enUsLocaleManifest.name, [System.StringComparison]::OrdinalIgnoreCase) })) {
+                $manifestsToLoad.Add($enUsLocaleManifest)
+            }
+
+            foreach ($localeManifest in $manifestsToLoad) {
                 try {
                     $localeContent = Invoke-RestMethod -Uri $localeManifest.download_url -ErrorAction Stop
-                    $localeData = ConvertFrom-Yaml -Yaml $localeContent -ErrorAction Stop
+                    $parsedLocale = ConvertFrom-Yaml -Yaml $localeContent -ErrorAction Stop
+                    if ($parsedLocale) {
+                        foreach ($key in $parsedLocale.Keys) {
+                            $value = $parsedLocale[$key]
+                            $hasValue = ($null -ne $value) -and
+                                ($value -isnot [string] -or -not [string]::IsNullOrEmpty($value)) -and
+                                ($value -isnot [System.Collections.ICollection] -or $value.Count -gt 0)
+                            if ($hasValue) {
+                                $localeData[$key] = $value
+                            }
+                        }
+                    }
                 } catch {
                     $metadataComplete = $false
                     Write-Warning "Metadata for $($package.PackageId) is incomplete. Could not read $($localeManifest.name): $_"

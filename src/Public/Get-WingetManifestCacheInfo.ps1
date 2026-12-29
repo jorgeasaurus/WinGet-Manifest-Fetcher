@@ -20,8 +20,8 @@ function Get-WingetManifestCacheInfo {
     }
     
     $cacheFiles = @()
-    if (Test-Path -Path $script:CacheDirectory) {
-        $cacheFiles = Get-ChildItem -Path $script:CacheDirectory -Filter "*.json" -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $script:CacheDirectory) {
+        $cacheFiles = @(Get-ChildItem -LiteralPath $script:CacheDirectory -Filter "*.json" -ErrorAction SilentlyContinue)
     }
 
     if (-not $cacheFiles -or $cacheFiles.Count -eq 0) {
@@ -42,7 +42,7 @@ function Get-WingetManifestCacheInfo {
     $ages = [System.Collections.Generic.List[TimeSpan]]::new()
     foreach ($file in $cacheFiles) {
         try {
-            $content = Get-Content -Path $file.FullName -Raw | ConvertFrom-Json
+            $content = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
             if ($content.Timestamp) {
                 $age = $now - [DateTime]$content.Timestamp
                 $ages.Add($age)

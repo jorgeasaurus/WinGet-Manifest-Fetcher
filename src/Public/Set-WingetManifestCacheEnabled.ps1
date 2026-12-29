@@ -29,7 +29,7 @@ function Set-WingetManifestCacheEnabled {
     $script:CacheEnabled = $Enabled
     
     if ($Enabled) {
-        if (-not (Test-Path -Path $script:CacheDirectory)) {
+        if (-not (Test-Path -LiteralPath $script:CacheDirectory)) {
             try {
                 New-Item -ItemType Directory -Path $script:CacheDirectory -Force | Out-Null
                 Write-Verbose "Cache enabled at: $script:CacheDirectory"

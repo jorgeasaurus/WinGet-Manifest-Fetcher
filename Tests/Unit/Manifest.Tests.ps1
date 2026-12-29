@@ -102,10 +102,96 @@ Installers:
         $result.Publisher | Should -Be 'Beispiel'
     }
 
-    It 'prefers en-US metadata' {
-        $script:files['Test.App.locale.en-US.yaml'] = 'PackageName: Application'
+    It 'merges sparse en-US overrides on top of DefaultLocale metadata' {
+        $script:files['Test.App.locale.de-DE.yaml'] = @"
+PackageName: Anwendung
+Publisher: Beispiel
+License: MIT
+ShortDescription: Deutsche Beschreibung
+Tags:
+- utility
+"@
+        $script:files['Test.App.locale.en-US.yaml'] = @"
+PackageName: Application
+ShortDescription: English description
+"@
 
-        (Get-LatestWingetVersion Test.App).PackageName | Should -Be 'Application'
+        $result = Get-LatestWingetVersion Test.App
+
+        $result.PackageName | Should -Be 'Application'
+        $result.ShortDescription | Should -Be 'English description'
+        $result.Publisher | Should -Be 'Beispiel'
+        $result.License | Should -Be 'MIT'
+        $result.Tags | Should -Be @('utility')
+    }
+
+    It 'parses singleton manifests when no installer.yaml exists' {
+        $script:files = @{
+            'Test.App.yaml' = @'
+PackageIdentifier: Test.App
+PackageVersion: 1.10
+PackageName: Singleton App
+Publisher: Singleton Publisher
+License: MIT
+ShortDescription: Single file manifest
+InstallerType: exe
+InstallerSwitches:
+  Silent: /S
+Installers:
+- Architecture: x64
+  InstallerUrl: https://example.test/singleton-x64.exe
+  InstallerSha256: AABBCC
+ManifestType: singleton
+ManifestVersion: 1.6.0
+'@
+        }
+
+        $result = Get-LatestWingetVersion Test.App
+
+        $result.PackageIdentifier | Should -Be 'Test.App'
+        $result.PackageVersion | Should -BeExactly '1.10'
+        $result.PackageName | Should -Be 'Singleton App'
+        $result.Publisher | Should -Be 'Singleton Publisher'
+        $result.License | Should -Be 'MIT'
+        $result.ShortDescription | Should -Be 'Single file manifest'
+        $result.Installers | Should -HaveCount 1
+        $result.Installers[0].InstallerType | Should -Be 'exe'
+        $result.Installers[0].InstallerUrl | Should -Be 'https://example.test/singleton-x64.exe'
+        $result.Installers[0].InstallerSwitches['Silent'] | Should -Be '/S'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ModuleName WinGetManifestFetcher
+    }
+
+    It 'falls back to an older version when the newest version only has a non-singleton version manifest' {
+        Mock Get-GitHubContent {
+            param($Path)
+            if ($Path -like '*/1.10') {
+                return [PSCustomObject]@{
+                    Entries = @(
+                        [PSCustomObject]@{ name = 'Test.App.yaml'; download_url = 'v1.10/Test.App.yaml' }
+                    )
+                }
+            }
+            [PSCustomObject]@{
+                Entries = @(
+                    [PSCustomObject]@{ name = 'Test.App.installer.yaml'; download_url = 'v1.9/Test.App.installer.yaml' }
+                )
+            }
+        } -ModuleName WinGetManifestFetcher
+        $script:files['v1.10/Test.App.yaml'] = "PackageIdentifier: Test.App`nPackageVersion: 1.10`nDefaultLocale: en-US`nManifestType: version"
+        $script:files['v1.9/Test.App.installer.yaml'] = @'
+PackageIdentifier: Test.App
+PackageVersion: 1.9
+Installers:
+- Architecture: x64
+  InstallerUrl: https://example.test/v1.9.exe
+  InstallerSha256: DD
+'@
+
+        $result = Get-LatestWingetVersion Test.App
+
+        $result.PackageVersion | Should -BeExactly '1.9'
+        $result.Installers | Should -HaveCount 1
+        $result.Installers[0].InstallerUrl | Should -Be 'https://example.test/v1.9.exe'
     }
 
     It 'inherits ProductCode and merges switches from the manifest root' {

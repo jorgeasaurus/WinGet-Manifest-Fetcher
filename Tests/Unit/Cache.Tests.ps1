@@ -135,7 +135,143 @@ Describe "Get-CacheItem" {
                 $result | Should -BeNullOrEmpty
                 
                 # File should be deleted
-                Test-Path -Path $cacheFile | Should -BeFalse
+                Test-Path -LiteralPath $cacheFile | Should -BeFalse
+            }
+        }
+
+        It "Should preserve Hashtable types for InstallerSwitches and Dependencies across JSON round-trip" {
+            InModuleScope WinGetManifestFetcher {
+                $package = [PSCustomObject]@{
+                    PackageIdentifier = 'Test.Package'
+                    PackageVersion    = '1.0.0'
+                    Installers        = @(
+                        [PSCustomObject]@{
+                            Architecture      = 'x64'
+                            InstallerSwitches = @{
+                                Silent = '/qn'
+                                Custom = '/NORESTART'
+                            }
+                            Dependencies      = @{
+                                PackageDependencies = @(
+                                    @{
+                                        PackageIdentifier = 'Microsoft.VCRedist.2015+.x64'
+                                        MinimumVersion    = '14.0.0'
+                                    }
+                                )
+                                WindowsFeatures     = @('VirtualMachinePlatform')
+                            }
+                        }
+                    )
+                }
+
+                Set-CacheItem -Key 'hashtable_roundtrip' -Data $package
+                $cached = Get-CacheItem -Key 'hashtable_roundtrip'
+
+                $cached | Should -BeOfType [PSCustomObject]
+                $cached.Installers[0].InstallerSwitches | Should -BeOfType [Hashtable]
+                $cached.Installers[0].InstallerSwitches['Silent'] | Should -Be '/qn'
+                $cached.Installers[0].InstallerSwitches.Keys | Should -Contain 'Custom'
+                $cached.Installers[0].Dependencies | Should -BeOfType [Hashtable]
+                $cached.Installers[0].Dependencies['PackageDependencies'][0] | Should -BeOfType [Hashtable]
+                $cached.Installers[0].Dependencies['PackageDependencies'][0]['PackageIdentifier'] | Should -Be 'Microsoft.VCRedist.2015+.x64'
+            }
+        }
+
+        It "Should restore InstallerSwitches and Dependencies as Hashtables for legacy cache files without HashtablePaths" {
+            InModuleScope WinGetManifestFetcher {
+                $legacyEntry = @{
+                    Version   = $script:CacheVersion
+                    Timestamp = (Get-Date).ToString('o')
+                    Data      = [PSCustomObject]@{
+                        PackageIdentifier = 'Legacy.Package'
+                        Installers        = @(
+                            [PSCustomObject]@{
+                                Architecture      = 'x64'
+                                InstallerSwitches = @{ Silent = '/S' }
+                                Dependencies      = @{
+                                    PackageDependencies = @(@{ PackageIdentifier = 'Dep.One' })
+                                }
+                            }
+                        )
+                    }
+                }
+                $cacheFile = Join-Path -Path $script:CacheDirectory -ChildPath 'legacy_hashtables.json'
+                $legacyEntry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $cacheFile -Encoding UTF8
+
+                $cached = Get-CacheItem -Key 'legacy_hashtables'
+
+                $cached.Installers[0].InstallerSwitches | Should -BeOfType [Hashtable]
+                $cached.Installers[0].InstallerSwitches['Silent'] | Should -Be '/S'
+                $cached.Installers[0].Dependencies | Should -BeOfType [Hashtable]
+                $cached.Installers[0].Dependencies['PackageDependencies'][0] | Should -BeOfType [Hashtable]
+                $cached.Installers[0].Dependencies['PackageDependencies'][0]['PackageIdentifier'] | Should -Be 'Dep.One'
+            }
+        }
+
+        It "Should restore Hashtables when single-element arrays are collapsed by Windows PowerShell 5.1 ConvertTo-Json" {
+            InModuleScope WinGetManifestFetcher {
+                $collapsedJson = @"
+{
+  "Version": "$($script:CacheVersion)",
+  "Timestamp": "$((Get-Date).ToString('o'))",
+  "HashtablePaths": [
+    "`$/Installers/0/InstallerSwitches",
+    "`$/Installers/0/Dependencies",
+    "`$/Installers/0/Dependencies/PackageDependencies/0"
+  ],
+  "Data": {
+    "PackageIdentifier": "Collapsed.Package",
+    "Installers": {
+      "Architecture": "x64",
+      "InstallerSwitches": {
+        "Silent": "/S"
+      },
+      "Dependencies": {
+        "PackageDependencies": {
+          "PackageIdentifier": "Dep.Collapsed"
+        }
+      }
+    }
+  }
+}
+"@
+                $cacheFile = Join-Path -Path $script:CacheDirectory -ChildPath 'collapsed_arrays.json'
+                Set-Content -LiteralPath $cacheFile -Value $collapsedJson -Encoding UTF8
+
+                $cached = Get-CacheItem -Key 'collapsed_arrays'
+
+                $cached.Installers.InstallerSwitches | Should -BeOfType [Hashtable]
+                $cached.Installers.InstallerSwitches['Silent'] | Should -Be '/S'
+                $cached.Installers.Dependencies | Should -BeOfType [Hashtable]
+                $cached.Installers.Dependencies['PackageDependencies'][0] | Should -BeOfType [Hashtable]
+                $cached.Installers.Dependencies['PackageDependencies'][0]['PackageIdentifier'] | Should -Be 'Dep.Collapsed'
+            }
+        }
+
+        It "Should work when CacheDirectory contains wildcard bracket characters" {
+            InModuleScope WinGetManifestFetcher {
+                $previousDir = $script:CacheDirectory
+                $wildcardDir = Join-Path -Path $TestDrive -ChildPath 'Cache[Wildcard]'
+                $null = New-Item -ItemType Directory -Path $wildcardDir -Force
+                try {
+                    $script:CacheDirectory = $wildcardDir
+                    Set-CacheItem -Key 'bracket_key' -Data ([PSCustomObject]@{ Name = 'Literal'; Switches = @{ Silent = '/S' } })
+
+                    $hit = Get-CacheItem -Key 'bracket_key'
+                    $hit | Should -Not -BeNullOrEmpty
+                    $hit.Name | Should -Be 'Literal'
+                    $hit.Switches | Should -BeOfType [Hashtable]
+                    $hit.Switches['Silent'] | Should -Be '/S'
+
+                    $info = Get-WingetManifestCacheInfo
+                    $info.ItemCount | Should -Be 1
+
+                    Clear-WingetManifestCache -Force
+                    (Get-WingetManifestCacheInfo).ItemCount | Should -Be 0
+                } finally {
+                    $script:CacheDirectory = $previousDir
+                    Remove-Item -LiteralPath $wildcardDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
             }
         }
     }
