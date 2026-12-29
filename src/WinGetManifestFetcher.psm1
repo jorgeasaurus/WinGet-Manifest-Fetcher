@@ -57,11 +57,11 @@ $script:CacheExpirationMinutes = 60  # Default cache expiration time
 $script:CacheVersion = '1.1'  # Cache version for invalidation
 
 if (-not $env:GITHUB_TOKEN) {
-    Write-Warning "No GitHub authentication configured. API rate limits will apply. Set the GITHUB_TOKEN environment variable to authenticate."
+    Write-Verbose "No GitHub authentication configured. API rate limits will apply. Set the GITHUB_TOKEN environment variable to authenticate."
 }
 
 # Initialize cache directory
-if ($script:CacheEnabled -and -not (Test-Path -Path $script:CacheDirectory)) {
+if ($script:CacheEnabled -and -not (Test-Path -LiteralPath $script:CacheDirectory)) {
     try {
         $null = New-Item -ItemType Directory -Path $script:CacheDirectory -Force
         Write-Verbose "Created cache directory: $script:CacheDirectory"
@@ -71,9 +71,8 @@ if ($script:CacheEnabled -and -not (Test-Path -Path $script:CacheDirectory)) {
     }
 }
 
-# NOTE: PowerShellBuild will automatically include all functions from src/Private and src/Public
-# Private functions will be available within the module
-# Public functions will be exported
+# Dot-source private and public functions from Private/ and Public/ subdirectories
+# Public functions are exported to match FunctionsToExport in the manifest.
 
 # When running from source (not built), manually dot-source the functions
 $moduleRoot = $PSScriptRoot

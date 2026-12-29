@@ -15,15 +15,20 @@ concurrency:
 jobs:
   test:
     name: ${{ matrix.name }}
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: PowerShell 7
+          - name: PowerShell 7 (Windows)
+            os: windows-latest
             shell: pwsh
           - name: Windows PowerShell 5.1
+            os: windows-latest
             shell: powershell
+          - name: PowerShell 7 (Linux)
+            os: ubuntu-latest
+            shell: pwsh
     defaults:
       run:
         shell: ${{ matrix.shell }}

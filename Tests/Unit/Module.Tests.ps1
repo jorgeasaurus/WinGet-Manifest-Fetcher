@@ -28,6 +28,20 @@ Describe 'Module public surface' {
 
         @(Get-Command -Module WinGetManifestFetcher).Name | Sort-Object | Should -Be $expected
     }
+
+    It 'Imports cleanly without warnings when GITHUB_TOKEN is unset' {
+        $previousToken = $env:GITHUB_TOKEN
+        try {
+            Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue
+            $manifestPath = Join-Path -Path (Join-Path -Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) -ChildPath 'src') -ChildPath 'WinGetManifestFetcher.psd1'
+            Import-Module $manifestPath -Force -WarningVariable importWarnings -ErrorAction Stop
+            @($importWarnings) | Should -HaveCount 0
+        } finally {
+            if ($null -ne $previousToken) {
+                $env:GITHUB_TOKEN = $previousToken
+            }
+        }
+    }
 }
 
 Describe 'Native GitHub request security' {

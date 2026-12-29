@@ -101,8 +101,11 @@ function Save-WingetInstaller {
     if (-not $installer) {
         $installer = $availableInstallers[0]
     }
-    $uri = [Uri]$installer.InstallerUrl
-    if (-not $uri.IsAbsoluteUri -or $uri.Scheme -ne [Uri]::UriSchemeHttps) {
+    if ([string]::IsNullOrWhiteSpace([string]$installer.InstallerUrl)) {
+        Write-Error -Exception ([System.InvalidOperationException]::new("Selected installer for '$App' does not provide a download URL (InstallerType: $($installer.InstallerType)).")) -ErrorId MissingInstallerUrl -Category InvalidData -TargetObject $installer -ErrorAction Stop
+    }
+    $uri = $null
+    if (-not [Uri]::TryCreate($installer.InstallerUrl, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne [Uri]::UriSchemeHttps) {
         Write-Error -Exception ([System.Security.SecurityException]::new("Installer URL must use HTTPS: $($installer.InstallerUrl)")) -ErrorId InsecureInstallerUrl -Category SecurityError -TargetObject $installer.InstallerUrl -ErrorAction Stop
     }
     if (-not $SkipHashValidation -and [string]::IsNullOrWhiteSpace($installer.InstallerSha256)) {
@@ -125,11 +128,24 @@ function Save-WingetInstaller {
             'zip' { '.zip' }
             default { '.exe' }
         }
-        $filename = "$($package.PackageIdentifier)_$($package.PackageVersion)_$($installer.Architecture)$extension"
+        $rawFallback = "$($package.PackageIdentifier)_$($package.PackageVersion)_$($installer.Architecture)$extension"
+        $filename = (($rawFallback -replace '[\\/<>:"|?*\x00-\x1F]', '_') -replace '\.{2,}', '_').Trim().TrimEnd('.')
+        if ([string]::IsNullOrWhiteSpace($filename) -or $filename -eq $extension) {
+            $filename = "installer$extension"
+        }
     }
 
-    $destinationPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    $outputPath = Join-Path -Path $destinationPath -ChildPath $filename
+    $destinationPath = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    $destinationPrefix = $destinationPath.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $outputPath = [IO.Path]::GetFullPath((Join-Path -Path $destinationPath -ChildPath $filename))
+    $pathComparison = if ($IsWindows -or (-not (Test-Path Variable:IsWindows) -and $env:OS -eq 'Windows_NT')) {
+        [System.StringComparison]::OrdinalIgnoreCase
+    } else {
+        [System.StringComparison]::Ordinal
+    }
+    if (-not $outputPath.StartsWith($destinationPrefix, $pathComparison) -or $outputPath.Equals($destinationPath, $pathComparison)) {
+        Write-Error -Exception ([System.Security.SecurityException]::new("Resolved installer path escapes destination directory: $outputPath")) -ErrorId InvalidInstallerPath -Category SecurityError -TargetObject $outputPath -ErrorAction Stop
+    }
     if ((Test-Path -LiteralPath $outputPath) -and -not $Force) {
         Write-Error -Exception ([IO.IOException]::new("File already exists: $outputPath. Use -Force to overwrite.")) -ErrorId FileExists -Category ResourceExists -TargetObject $outputPath -ErrorAction Stop
     }
@@ -160,7 +176,13 @@ function Save-WingetInstaller {
                 }
             }
             if (-not $downloaded) {
-                Invoke-WebRequest -Uri $installer.InstallerUrl -OutFile $temporaryPath -UseBasicParsing
+                $previousProgressPreference = $ProgressPreference
+                $ProgressPreference = 'SilentlyContinue'
+                try {
+                    Invoke-WebRequest -Uri $installer.InstallerUrl -OutFile $temporaryPath -UseBasicParsing
+                } finally {
+                    $ProgressPreference = $previousProgressPreference
+                }
             }
         } catch {
             Write-Error -Exception $_.Exception -ErrorId DownloadFailed -Category ConnectionError -TargetObject $installer.InstallerUrl -ErrorAction Stop
