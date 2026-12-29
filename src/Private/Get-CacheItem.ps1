@@ -61,6 +61,8 @@ function Restore-WingetCachedHashtable {
             }
 
             $segments = @($pointer.Substring(2) -split '/' | ForEach-Object { $_.Replace('~1', '/').Replace('~0', '~') })
+            $parent = $null
+            $parentKey = $null
             $current = $Data
             for ($i = 0; $i -lt ($segments.Count - 1); $i++) {
                 $segment = $segments[$i]
@@ -70,17 +72,27 @@ function Restore-WingetCachedHashtable {
                 if ($current -is [System.Collections.IList]) {
                     $index = [int]$segment
                     if ($index -ge 0 -and $index -lt $current.Count) {
+                        $parent = $current
+                        $parentKey = $index
                         $current = $current[$index]
                     } else {
                         $current = $null
                     }
                 } elseif ($current -is [System.Collections.IDictionary]) {
-                    $current = $current[$segment]
+                    if ($current.Contains($segment)) {
+                        $parent = $current
+                        $parentKey = $segment
+                        $current = $current[$segment]
+                    } elseif ($segment -ne '0') {
+                        $current = $null
+                    }
                 } elseif ($current -is [PSCustomObject]) {
                     $prop = $current.PSObject.Properties[$segment]
                     if ($prop) {
+                        $parent = $current
+                        $parentKey = $segment
                         $current = $prop.Value
-                    } else {
+                    } elseif ($segment -ne '0') {
                         $current = $null
                     }
                 } else {
@@ -99,11 +111,31 @@ function Restore-WingetCachedHashtable {
                     $current[$index] = ConvertTo-WingetHashtableValue -Value $current[$index]
                 }
             } elseif ($current -is [System.Collections.IDictionary]) {
-                $current[$leaf] = ConvertTo-WingetHashtableValue -Value $current[$leaf]
+                if ($current.Contains($leaf)) {
+                    $current[$leaf] = ConvertTo-WingetHashtableValue -Value $current[$leaf]
+                } elseif ($leaf -eq '0') {
+                    $converted = @(ConvertTo-WingetHashtableValue -Value $current)
+                    if ($null -eq $parent) {
+                        $Data = $converted
+                    } elseif ($parent -is [System.Collections.IList] -or $parent -is [System.Collections.IDictionary]) {
+                        $parent[$parentKey] = $converted
+                    } elseif ($parent -is [PSCustomObject]) {
+                        $parent.PSObject.Properties[$parentKey].Value = $converted
+                    }
+                }
             } elseif ($current -is [PSCustomObject]) {
                 $prop = $current.PSObject.Properties[$leaf]
                 if ($prop) {
                     $prop.Value = ConvertTo-WingetHashtableValue -Value $prop.Value
+                } elseif ($leaf -eq '0') {
+                    $converted = @(ConvertTo-WingetHashtableValue -Value $current)
+                    if ($null -eq $parent) {
+                        $Data = $converted
+                    } elseif ($parent -is [System.Collections.IList] -or $parent -is [System.Collections.IDictionary]) {
+                        $parent[$parentKey] = $converted
+                    } elseif ($parent -is [PSCustomObject]) {
+                        $parent.PSObject.Properties[$parentKey].Value = $converted
+                    }
                 }
             }
         }

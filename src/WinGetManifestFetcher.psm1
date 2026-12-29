@@ -54,7 +54,7 @@ if (-not $script:CacheDirectory) {
     $script:CacheEnabled = $false
 }
 $script:CacheExpirationMinutes = 60  # Default cache expiration time
-$script:CacheVersion = '1.1'  # Cache version for invalidation
+$script:CacheVersion = '1.2'  # Cache version for invalidation
 
 if (-not $env:GITHUB_TOKEN) {
     Write-Verbose "No GitHub authentication configured. API rate limits will apply. Set the GITHUB_TOKEN environment variable to authenticate."

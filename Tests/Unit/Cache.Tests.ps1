@@ -208,6 +208,46 @@ Describe "Get-CacheItem" {
             }
         }
 
+        It "Should restore Hashtables when single-element arrays are collapsed by Windows PowerShell 5.1 ConvertTo-Json" {
+            InModuleScope WinGetManifestFetcher {
+                $collapsedJson = @"
+{
+  "Version": "$($script:CacheVersion)",
+  "Timestamp": "$((Get-Date).ToString('o'))",
+  "HashtablePaths": [
+    "`$/Installers/0/InstallerSwitches",
+    "`$/Installers/0/Dependencies",
+    "`$/Installers/0/Dependencies/PackageDependencies/0"
+  ],
+  "Data": {
+    "PackageIdentifier": "Collapsed.Package",
+    "Installers": {
+      "Architecture": "x64",
+      "InstallerSwitches": {
+        "Silent": "/S"
+      },
+      "Dependencies": {
+        "PackageDependencies": {
+          "PackageIdentifier": "Dep.Collapsed"
+        }
+      }
+    }
+  }
+}
+"@
+                $cacheFile = Join-Path -Path $script:CacheDirectory -ChildPath 'collapsed_arrays.json'
+                Set-Content -LiteralPath $cacheFile -Value $collapsedJson -Encoding UTF8
+
+                $cached = Get-CacheItem -Key 'collapsed_arrays'
+
+                $cached.Installers.InstallerSwitches | Should -BeOfType [Hashtable]
+                $cached.Installers.InstallerSwitches['Silent'] | Should -Be '/S'
+                $cached.Installers.Dependencies | Should -BeOfType [Hashtable]
+                $cached.Installers.Dependencies['PackageDependencies'][0] | Should -BeOfType [Hashtable]
+                $cached.Installers.Dependencies['PackageDependencies'][0]['PackageIdentifier'] | Should -Be 'Dep.Collapsed'
+            }
+        }
+
         It "Should work when CacheDirectory contains wildcard bracket characters" {
             InModuleScope WinGetManifestFetcher {
                 $previousDir = $script:CacheDirectory
